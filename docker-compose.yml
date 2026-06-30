@@ -1,0 +1,92 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+      start_period: 2s
+    networks:
+      - transaction-network
+
+  service-c:
+    image: service-c:latest
+    build:
+      context: .
+      dockerfile: src/ServiceC/Dockerfile
+    container_name: service-c
+    ports:
+      - "5005:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+    networks:
+      - transaction-network
+
+  service-b:
+    image: service-b:latest
+    build:
+      context: .
+      dockerfile: src/ServiceB/Dockerfile
+    container_name: service-b
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Username=guest
+      - RabbitMQ__Password=guest
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - transaction-network
+
+  service-a:
+    image: service-a:latest
+    build:
+      context: .
+      dockerfile: src/ServiceA/Dockerfile
+    container_name: service-a
+    ports:
+      - "8085:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Username=guest
+      - RabbitMQ__Password=guest
+      - Grpc__ServiceCAddress=http://service-c:8080
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      service-c:
+        condition: service_started
+    networks:
+      - transaction-network
+
+  portainer:
+    image: portainer/portainer-ce:latest
+    container_name: portainer
+    restart: always
+    ports:
+      - "9000:9000"
+      - "9443:9443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    networks:
+      - transaction-network
+
+volumes:
+  portainer_data:
+
+networks:
+  transaction-network:
+    driver: bridge
